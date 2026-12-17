@@ -1,0 +1,63 @@
+spring:
+  application:
+    name: room-realtime
+
+  main:
+    # 本服务没有 Tomcat，只对外暴露 Netty 的 WebSocket 端口
+    web-application-type: none
+
+  cloud:
+    nacos:
+      discovery:
+        server-addr: ${NACOS_ADDR:127.0.0.1:18375}
+        # 关闭「Web 端口自动注册」：本服务没有 Web 容器，改由 NettyServer 手动注册 WebSocket 实例
+        register-enabled: false
+    service-registry:
+      auto-registration:
+        # 没有 Web 容器时自动注册没有意义，显式关掉避免无谓的初始化
+        enabled: false
+
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    # 只读 room_member 做座位校验、写 room_event 做事件日志，与 room-service 共库
+    # 连接信息全部可用环境变量覆盖，默认值只用于本地演示
+    url: jdbc:mysql://${DB_HOST:127.0.0.1}:${DB_PORT:3306}/room_game?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+    username: ${DB_USER:root}
+    password: ${DB_PASSWORD:123456}
+    hikari:
+      pool-name: room-realtime-HikariPool
+      minimum-idle: 2
+      maximum-pool-size: 10
+      max-lifetime: 1800000
+      connection-timeout: 30000
+
+  redis:
+    host: ${REDIS_HOST:127.0.0.1}
+    port: ${REDIS_PORT:59000}
+    # 不写死密码：本地启动前设置环境变量 REDIS_PASSWORD，未设置则按无密码连接
+    password: ${REDIS_PASSWORD:}
+    database: 0
+    timeout: 3000ms
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+
+netty:
+  port: 8087
+  # 必须与网关 lb:ws://room-realtime-ws 完全一致（大小写敏感）
+  service-name: room-realtime-ws
+
+jwt:
+  # 三个模块共用同一个密钥
+  secret-key: ${JWT_SECRET_KEY:your-super-long-and-secure-secret-key-here}
+
+snowflake:
+  # 与 room-service 的 worker-id 区分开，避免生成重复 ID
+  worker-id: 2
+  datacenter-id: 1
+
+logging:
+  level:
+    com.shanyangcode.roomgame.realtime: info

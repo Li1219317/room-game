@@ -1,0 +1,42 @@
+server:
+  port: 8086
+
+spring:
+  application:
+    name: room-service
+
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    # 库名 room_game，与 IM2 项目的 IM 库隔离；首次启动前需先执行 resources/db/schema.sql
+    # 连接信息全部可用环境变量覆盖，默认值只用于本地演示
+    url: jdbc:mysql://${DB_HOST:127.0.0.1}:${DB_PORT:3306}/room_game?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+    username: ${DB_USER:root}
+    password: ${DB_PASSWORD:123456}
+    hikari:
+      pool-name: room-service-HikariPool
+      minimum-idle: 5
+      maximum-pool-size: 20
+      idle-timeout: 600000
+      # 必须小于 MySQL 的 wait_timeout，避免拿到服务端已关闭的死连接
+      max-lifetime: 1800000
+      connection-timeout: 30000
+
+  cloud:
+    nacos:
+      discovery:
+        server-addr: ${NACOS_ADDR:127.0.0.1:18375}
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+
+jwt:
+  # 三个模块必须使用同一个密钥，否则网关 / Netty 验签失败
+  secret-key: ${JWT_SECRET_KEY:your-super-long-and-secure-secret-key-here}
+  expiration-hours: 24
+
+snowflake:
+  # 多实例部署时每个实例配不同值，这里只有一个实例
+  worker-id: 1
+  datacenter-id: 1

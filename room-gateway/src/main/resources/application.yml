@@ -1,0 +1,64 @@
+server:
+  port: 8085
+
+spring:
+  application:
+    name: room-gateway
+
+  cloud:
+    nacos:
+      discovery:
+        server-addr: ${NACOS_ADDR:127.0.0.1:18375}
+
+    gateway:
+      # 跨域必须挂在 globalcors 下，写错位置会被静默忽略
+      globalcors:
+        cors-configurations:
+          '[/**]':
+            allowedOrigins:
+              # 页面通过网关 8085 打开，这里同时放行直连 room-service 的 8086，方便单独调试
+              - "http://localhost:8085"
+              - "http://localhost:8086"
+            allowedMethods:
+              - GET
+              - POST
+              - PUT
+              - DELETE
+              - PATCH
+              - OPTIONS
+            allowedHeaders: "*"
+            allowCredentials: true
+
+      # order 越小越先匹配；具体路由必须排在兜底路由之前
+      routes:
+        # 1. 静态页（五子棋联调页放在 room-service 的 static 下，经网关同源访问，避免跨域）
+        - id: room-page
+          uri: lb://room-service
+          order: -4
+          predicates:
+            - Path=/,/index.html
+
+        # 2. 业务接口：登录、房间
+        - id: room-service
+          uri: lb://room-service
+          order: -3
+          predicates:
+            - Path=/api/v1/auth/**,/api/v1/room/**
+
+        # 3. WebSocket 长连接：lb:ws:// 表示以 WebSocket 协议转发（冒号不能少）
+        #    服务名必须与 Netty 手动注册到 Nacos 的名字完全一致（大小写敏感）
+        - id: room-realtime-ws
+          uri: lb:ws://room-realtime-ws
+          order: -2
+          predicates:
+            - Path=/api/v1/ws,/api/v1/ws/**
+
+jwt:
+  # 与 room-service、room-realtime 必须完全一致，否则验签失败
+  secret-key: ${JWT_SECRET_KEY:your-super-long-and-secure-secret-key-here}
+
+gateway:
+  auth:
+    # 写成逗号分隔的字符串而不是 YAML 数组：@Value 注入 List 时按逗号切分最稳妥
+    # 登录接口 + WebSocket 握手（浏览器无法自定义请求头，token 放 URL 查询参数，交给 Netty 自己验签）+ 静态页
+    whitelist: /api/v1/auth/login,/api/v1/ws,/api/v1/ws/**,/,/index.html

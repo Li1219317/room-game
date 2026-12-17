@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+    <title>房间对战 · 五子棋</title>
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            min-height: 100vh;
+            background: #10131a;
+            color: #e8ecf3;
+            font-family: "Microsoft YaHei", "PingFang SC", Arial, sans-serif;
+            display: flex;
+            justify-content: center;
+            padding: 28px 16px 48px;
+        }
+        .wrap { width: 100%; max-width: 980px; }
+        h1 { font-size: 20px; font-weight: 600; margin: 0 0 6px; }
+        .sub { color: #8a94a6; font-size: 13px; margin-bottom: 18px; }
+        .card {
+            background: #181d27;
+            border: 1px solid #242b38;
+            border-radius: 12px;
+            padding: 18px;
+            margin-bottom: 16px;
+        }
+        .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+        input {
+            background: #0f131b;
+            border: 1px solid #2b3444;
+            border-radius: 8px;
+            color: #e8ecf3;
+            padding: 9px 12px;
+            font-size: 14px;
+            outline: none;
+            width: 200px;
+        }
+        input:focus { border-color: #3d7eff; }
+        button {
+            background: #3d7eff;
+            border: none;
+            color: #fff;
+            padding: 9px 18px;
+            border-radius: 8px;
+            font-size: 14px;
+            cursor: pointer;
+        }
+        button:hover { background: #2f6ae0; }
+        button.ghost { background: #232b39; }
+        button.ghost:hover { background: #2c3646; }
+        .hidden { display: none !important; }
+        .layout { display: flex; gap: 18px; flex-wrap: wrap; }
+        canvas {
+            background: #dcb35c;
+            border-radius: 10px;
+            cursor: pointer;
+            touch-action: manipulation;
+        }
+        .side { flex: 1; min-width: 260px; display: flex; flex-direction: column; gap: 12px; }
+        .code {
+            font-size: 28px;
+            letter-spacing: 6px;
+            color: #ffd166;
+            font-weight: 700;
+        }
+        .players { display: flex; flex-direction: column; gap: 8px; }
+        .player {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 10px 12px;
+            border-radius: 8px;
+            background: #0f131b;
+            border: 1px solid #232b39;
+            font-size: 14px;
+        }
+        .player.active { border-color: #3d7eff; box-shadow: 0 0 0 1px #3d7eff inset; }
+        .dot { width: 12px; height: 12px; border-radius: 50%; background: #39404e; }
+        .dot.black { background: #1a1a1a; border: 1px solid #555; }
+        .dot.white { background: #f2f2f2; }
+        .dot.online { box-shadow: 0 0 8px #35d07f; }
+        .tag { margin-left: auto; font-size: 12px; color: #8a94a6; }
+        .status { font-size: 14px; color: #9fb0c9; min-height: 20px; }
+        .log {
+            flex: 1;
+            min-height: 160px;
+            max-height: 260px;
+            overflow-y: auto;
+            background: #0f131b;
+            border: 1px solid #232b39;
+            border-radius: 8px;
+            padding: 10px 12px;
+            font-size: 12.5px;
+            line-height: 1.7;
+            color: #93a1b5;
+            font-family: Consolas, monospace;
+        }
+        .log .err { color: #ff7b7b; }
+        .log .ok { color: #5fd39a; }
+    </style>
+</head>
+<body>
+<div class="wrap">
+    <h1>房间对战 · 五子棋</h1>
+    <div class="sub">网关 8085 · 业务服务 8086 · Netty 长连接 8087 ｜ 对局状态由服务端权威判定</div>
+
+    <!-- 登录 -->
+    <div class="card" id="loginPanel">
+        <div class="row">
+            <input id="nickname" placeholder="输入昵称" maxlength="20"/>
+            <button onclick="login()">登录</button>
+        </div>
+    </div>
+
+    <!-- 大厅 -->
+    <div class="card hidden" id="lobbyPanel">
+        <div class="row" style="margin-bottom:12px">
+            <span id="whoami" class="sub" style="margin:0"></span>
+            <button class="ghost" onclick="resetAll()">退出</button>
+        </div>
+        <div class="row">
+            <input id="roomName" placeholder="房间名（可留空）"/>
+            <button onclick="createRoom()">创建房间</button>
+        </div>
+        <div class="row" style="margin-top:10px">
+            <input id="roomCode" placeholder="6 位房间码" maxlength="6" style="text-transform:uppercase"/>
+            <button class="ghost" onclick="joinRoom()">加入房间</button>
+        </div>
+    </div>
+
+    <!-- 对局 -->
+    <div class="card hidden" id="gamePanel">
+        <div class="layout">
+            <canvas id="board" width="480" height="480"></canvas>
+            <div class="side">
+                <div>
+                    <div class="sub" style="margin:0 0 4px">房间码</div>
+                    <div class="code" id="roomCodeText">------</div>
+                </div>
+                <div class="players">
+                    <div class="player" id="blackPlayer">
+                        <span class="dot black"></span><span id="blackName">等待玩家</span>
+                        <span class="tag" id="blackTag"></span>
+                    </div>
+                    <div class="player" id="whitePlayer">
+                        <span class="dot white"></span><span id="whiteName">等待玩家</span>
+                        <span class="tag" id="whiteTag"></span>
+                    </div>
+                </div>
+                <div class="status" id="statusText">等待对手加入…</div>
+                <div class="log" id="log"></div>
+                <button class="ghost" onclick="reconnect()">重新连接</button>
+                <button class="ghost" onclick="resetAll()" style="margin-top:8px">退出房间</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    // 页面可能经网关 8085 打开，也可能直连 room-service 8086；直连时把请求打到网关
+    const DIRECT = location.port === '8086';
+    const API_BASE = DIRECT ? 'http://localhost:8085' : '';
+    // WebSocket 必须带协议和主机名：经网关打开时用当前页面的 host，直连 8086 时打到网关 8085
+    const WS_BASE = DIRECT
+        ? 'ws://localhost:8085'
+        : (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host;
+
+    const STATE = {
+        token: '', userId: '', nickname: '',
+        roomId: '', snapshot: null,
+        ws: null, reconnectTimer: null, retry: 0
+    };
+
+    const CELL = 32;          // 每格像素
+    const PADDING = 16;       // 棋盘内边距
+    const SIZE = 15;          // 15 路
+
+    const canvas = document.getElementById('board');
+    const ctx = canvas.getContext('2d');
+
+    // ==================== 登录与房间接口 ====================
+
+    async function api(path, method, body) {
+        const headers = { 'Content-Type': 'application/json' };
+        if (STATE.token) headers['Authorization'] = 'Bearer ' + STATE.token;
+        const res = await fetch(API_BASE + path, {
+            method,
+            headers,
+            body: body ? JSON.stringify(body) : undefined
+        });
+        const json = await res.json();
+        if (json.code !== 200) throw new Error(json.msg || '请求失败');
+        return json.data;
+    }
+
+    async function login() {
+        const nickname = document.getElementById('nickname').value.trim();
+        if (!nickname) return alert('先填个昵称');
+        try {
+            const data = await api('/api/v1/auth/login', 'POST', { nickname });
+            STATE.token = data.token;
+            STATE.userId = data.userId;
+            STATE.nickname = data.nickname;
+            document.getElementById('whoami').textContent = '当前玩家：' + data.nickname + '（' + data.userId + '）';
+            document.getElementById('loginPanel').classList.add('hidden');
+            document.getElementById('lobbyPanel').classList.remove('hidden');
+            saveAuth();
+            log('登录成功，userId=' + data.userId, 'ok');
+        } catch (e) {
+            alert(e.message);
+        }
+    }
+
+    async function createRoom() {
+        const name = document.getElementById('roomName').value.trim();
+        try {
+            const room = await api('/api/v1/room', 'POST', { name });
+            enterRoom(room);
+        } catch (e) {
+            alert(e.message);
+        }
+    }
+
+    async function joinRoom() {
+        const roomCode = document.getElementById('roomCode').value.trim().toUpperCase();
+        if (!roomCode) return alert('输入房间码');
+        try {
+            const room = await api('/api/v1/room/join', 'POST', { roomCode });
+            enterRoom(room);
+        } catch (e) {
+            alert(e.message);
+        }
+    }
+
+    function enterRoom(room) {
+        STATE.roomId = room.id;   // 字符串形式的雪花 ID，避免 JS 精度丢失
+        STATE.snapshot = null;
+        STATE.retry = 0;
+        saveRoom(room);
+        document.getElementById('lobbyPanel').classList.add('hidden');
+        document.getElementById('gamePanel').classList.remove('hidden');
+        document.getElementById('roomCodeText').textContent = room.roomCode;
+        document.getElementById('blackName').textContent = room.members?.[0]?.nickname || '等待玩家';
+        document.getElementById('whiteName').textContent = room.members?.[1]?.nickname || '等待玩家';
+        drawBoard();
+        connect();
+    }
+
+    // 凭证与房间号落 localStorage，刷新页面后能直接重连，用来演示断线重连拉快照
+    function saveAuth() {
+        localStorage.setItem('rg_auth', JSON.stringify({
+            token: STATE.token, userId: STATE.userId, nickname: STATE.nickname
+        }));
+    }
+
+    function saveRoom(room) {
+        localStorage.setItem('rg_room', JSON.stringify({ id: room.id, roomCode: room.roomCode }));
+    }
+
+    // ==================== WebSocket ====================
+
+    function connect() {
+        // 主动重连时先摘掉旧连接的回调，否则旧连接的 onclose 会再触发一次重连，形成反复重连的循环
+        if (STATE.ws) {
+            STATE.ws.onopen = null;
+            STATE.ws.onmessage = null;
+            STATE.ws.onclose = null;
+            STATE.ws.onerror = null;
+            try { STATE.ws.close(); } catch (e) { /* ignore */ }
+        }
+        const url = WS_BASE + '/api/v1/ws?token=' + encodeURIComponent(STATE.token);
+        const ws = new WebSocket(url);
+        STATE.ws = ws;
+
+        ws.onopen = () => {
+            STATE.retry = 0;
+            log('已连接 WebSocket，发送 JOIN', 'ok');
+            // roomId 用字符串下发，服务端按 Long 解析，避免 19 位长整型精度问题
+            ws.send(JSON.stringify({ type: 'JOIN', data: { roomId: STATE.roomId } }));
+        };
+
+        ws.onmessage = (event) => {
+            let msg;
+            try { msg = JSON.parse(event.data); } catch (e) { return; }
+            handleMessage(msg);
+        };
+
+        ws.onclose = () => {
+            if (STATE.ws !== ws) return;
+            if (STATE.retry >= 3) {
+                log('多次重连失败，请重新登录', 'err');
+                localStorage.removeItem('rg_room');
+                return;
+            }
+            STATE.retry++;
+            log('连接已断开，3 秒后第 ' + STATE.retry + ' 次重连', 'err');
+            scheduleReconnect();
+        };
+
+        ws.onerror = () => log('WebSocket 异常', 'err');
+    }
+
+    function scheduleReconnect() {
+        if (STATE.reconnectTimer) return;
+        STATE.reconnectTimer = setTimeout(() => {
+            STATE.reconnectTimer = null;
+            if (STATE.roomId) connect();
+        }, 3000);
+    }
+
+    function reconnect() {
+        if (!STATE.token) return alert('请先登录');
+        connect();
+    }
+
+    function send(type, data) {
+        if (!STATE.ws || STATE.ws.readyState !== WebSocket.OPEN) {
+            log('连接未就绪，稍后再试', 'err');
+            return;
+        }
+        STATE.ws.send(JSON.stringify({ type, data }));
+    }
+
+    function handleMessage(msg) {
+        const type = msg.type;
+        const data = msg.data;
+        switch (type) {
+            case 'JOINED':
+                applySnapshot(data);
+                log('进入房间，已恢复快照 seq=' + data.seq);
+                break;
+            case 'GAME_START':
+                applySnapshot(data);
+                log('双方就位，对局开始', 'ok');
+                break;
+            case 'MOVE':
+                applyMove(data);
+                break;
+            case 'PRESENCE':
+                if (STATE.snapshot) {
+                    STATE.snapshot.onlineUserIds = data.onlineUserIds || [];
+                    renderPlayers();
+                }
+                log((data.userId === STATE.userId ? '你' : data.userId) + (data.online ? ' 上线' : ' 下线'));
+                break;
+            case 'EVENTS':
+                if (data.snapshot) applySnapshot(data.snapshot);
+                log('补帧完成，共 ' + (data.events ? data.events.length : 0) + ' 条事件');
+                break;
+            case 'ERROR':
+                log('错误：' + (msg.msg || ''), 'err');
+                break;
+            case 'PONG':
+                break;
+            default:
+                log('未知消息：' + type);
+        }
+    }
+
+    function applySnapshot(snapshot) {
+        STATE.snapshot = snapshot;
+        drawBoard();
+        renderPlayers();
+        renderStatus();
+    }
+
+    function applyMove(data) {
+        const snapshot = STATE.snapshot;
+        if (!snapshot) return;
+        const pos = data.y * SIZE + data.x;
+        snapshot.board = snapshot.board.substring(0, pos) + data.color + snapshot.board.substring(pos + 1);
+        snapshot.lastMove = pos;
+        snapshot.seq = data.seq;
+        snapshot.turnUserId = data.nextTurnUserId || '';
+        snapshot.status = data.status;
+        snapshot.winner = data.winner || '';
+        drawBoard();
+        renderPlayers();
+        renderStatus();
+        log((data.color === '1' ? '黑' : '白') + '落子 (' + data.x + ',' + data.y + ') seq=' + data.seq
+            + (data.win ? ' 五连获胜' : ''));
+    }
+
+    // ==================== 渲染 ====================
+
+    function drawBoard() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        // 棋盘底色
+        ctx.fillStyle = '#dcb35c';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        ctx.strokeStyle = '#8a6c2f';
+        ctx.lineWidth = 1;
+        for (let i = 0; i < SIZE; i++) {
+            const p = PADDING + i * CELL;
+            ctx.beginPath();
+            ctx.moveTo(PADDING, p);
+            ctx.lineTo(PADDING + (SIZE - 1) * CELL, p);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(p, PADDING);
+            ctx.lineTo(p, PADDING + (SIZE - 1) * CELL);
+            ctx.stroke();
+        }
+        // 天元
+        ctx.fillStyle = '#8a6c2f';
+        ctx.beginPath();
+        ctx.arc(PADDING + 7 * CELL, PADDING + 7 * CELL, 3, 0, Math.PI * 2);
+        ctx.fill();
+
+        const snapshot = STATE.snapshot;
+        if (!snapshot || !snapshot.board) return;
+
+        for (let i = 0; i < SIZE * SIZE; i++) {
+            const cell = snapshot.board.charAt(i);
+            if (cell === '0') continue;
+            const x = i % SIZE;
+            const y = Math.floor(i / SIZE);
+            drawStone(x, y, cell);
+        }
+        if (snapshot.lastMove >= 0) {
+            const x = snapshot.lastMove % SIZE;
+            const y = Math.floor(snapshot.lastMove / SIZE);
+            ctx.strokeStyle = '#e0453c';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(PADDING + x * CELL, PADDING + y * CELL, CELL * 0.32, 0, Math.PI * 2);
+            ctx.stroke();
+        }
+    }
+
+    function drawStone(x, y, color) {
+        const cx = PADDING + x * CELL;
+        const cy = PADDING + y * CELL;
+        const radius = CELL * 0.42;
+        const gradient = ctx.createRadialGradient(cx - 4, cy - 4, 2, cx, cy, radius);
+        if (color === '1') {
+            gradient.addColorStop(0, '#5b5b5b');
+            gradient.addColorStop(1, '#0c0c0c');
+        } else {
+            gradient.addColorStop(0, '#ffffff');
+            gradient.addColorStop(1, '#c9c9c9');
+        }
+        ctx.fillStyle = gradient;
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    function renderPlayers() {
+        const snapshot = STATE.snapshot;
+        if (!snapshot) return;
+        const online = snapshot.onlineUserIds || [];
+        // 名字后面标出「你」，否则两个窗口看到同样的两个名字，分不清自己执黑还是执白
+        const mark = (name, userId) => (name || '等待玩家') + (userId && userId === STATE.userId ? '（你）' : '');
+        document.getElementById('blackName').textContent = mark(snapshot.blackName, snapshot.blackUserId);
+        document.getElementById('whiteName').textContent = mark(snapshot.whiteName, snapshot.whiteUserId);
+        document.getElementById('blackTag').textContent = online.includes(snapshot.blackUserId) ? '在线' : '离线';
+        document.getElementById('whiteTag').textContent = online.includes(snapshot.whiteUserId) ? '在线' : '离线';
+        document.getElementById('blackPlayer').classList.toggle('active',
+            snapshot.status === 'PLAYING' && snapshot.turnUserId === snapshot.blackUserId);
+        document.getElementById('whitePlayer').classList.toggle('active',
+            snapshot.status === 'PLAYING' && snapshot.turnUserId === snapshot.whiteUserId);
+    }
+
+    function renderStatus() {
+        const snapshot = STATE.snapshot;
+        const el = document.getElementById('statusText');
+        if (!snapshot) {
+            el.textContent = '等待状态同步…';
+            return;
+        }
+        if (snapshot.status === 'WAITING') {
+            el.textContent = '等待对手加入，把房间码发给对方';
+            return;
+        }
+        if (snapshot.status === 'FINISHED') {
+            const winnerName = snapshot.winner === snapshot.blackUserId ? snapshot.blackName : snapshot.whiteName;
+            el.textContent = '对局结束：' + (snapshot.winner === STATE.userId ? '你赢了' : winnerName + ' 获胜');
+            return;
+        }
+        el.textContent = snapshot.turnUserId === STATE.userId ? '轮到你落子' : '等待对方落子';
+    }
+
+    function log(text, type) {
+        const box = document.getElementById('log');
+        const line = document.createElement('div');
+        if (type) line.className = type;
+        line.textContent = '[' + new Date().toLocaleTimeString() + '] ' + text;
+        box.appendChild(line);
+        box.scrollTop = box.scrollHeight;
+    }
+
+    // ==================== 落子交互 ====================
+
+    canvas.addEventListener('click', (event) => {
+        if (!STATE.snapshot) return;
+        if (STATE.snapshot.status !== 'PLAYING') return;
+        if (STATE.snapshot.turnUserId !== STATE.userId) {
+            log('还没轮到你', 'err');
+            return;
+        }
+        const rect = canvas.getBoundingClientRect();
+        const x = Math.round((event.clientX - rect.left - PADDING) / CELL);
+        const y = Math.round((event.clientY - rect.top - PADDING) / CELL);
+        if (x < 0 || x >= SIZE || y < 0 || y >= SIZE) return;
+        const pos = y * SIZE + x;
+        if (STATE.snapshot.board.charAt(pos) !== '0') {
+            log('这个点已经有棋子', 'err');
+            return;
+        }
+        // 只上报坐标，是否合法由服务端判定
+        send('MOVE', { x, y });
+    });
+
+    // 清掉本地凭证与房间号回到未登录状态：换个昵称登录就是另一个玩家
+    function resetAll() {
+        if (STATE.reconnectTimer) clearTimeout(STATE.reconnectTimer);
+        localStorage.removeItem('rg_auth');
+        localStorage.removeItem('rg_room');
+        location.reload();
+    }
+
+    // ==================== 页面初始化 ====================
+
+    function restore() {
+        const auth = localStorage.getItem('rg_auth');
+        if (!auth) {
+            drawBoard();
+            return;
+        }
+        try {
+            const a = JSON.parse(auth);
+            STATE.token = a.token;
+            STATE.userId = a.userId;
+            STATE.nickname = a.nickname;
+            document.getElementById('whoami').textContent = '当前玩家：' + a.nickname + '（' + a.userId + '）';
+            document.getElementById('loginPanel').classList.add('hidden');
+            document.getElementById('lobbyPanel').classList.remove('hidden');
+        } catch (e) {
+            drawBoard();
+            return;
+        }
+        const room = localStorage.getItem('rg_room');
+        if (room) {
+            try {
+                enterRoom(JSON.parse(room));
+            } catch (e) {
+                drawBoard();
+            }
+        } else {
+            drawBoard();
+        }
+    }
+
+    restore();
+</script>
+</body>
+</html>
